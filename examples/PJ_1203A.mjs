@@ -181,7 +181,7 @@ function pj1203aFlushAll(result, x, priv, options) {
     if (sign !== null && power !== null && current !== null && power_factor !== null) {
         if (pj1203aGetSignedPower(options, x)) {
             result[`power_${x}`] = sign * power;
-            result["energy_flow_" + x] = "sign";
+            result[`energy_flow_${x}`] = "sign";
         } else {
             result["power_" + x] = power;
             result["energy_flow_" + x] = sign > 0 ? "consuming" : "producing";
