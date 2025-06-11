@@ -1,12 +1,12 @@
 // @ts-nocheck
-const fz = require("zigbee-herdsman-converters/converters/fromZigbee");
-const tz = require("zigbee-herdsman-converters/converters/toZigbee");
-const exposes = require("zigbee-herdsman-converters/lib/exposes");
-const tuya = require("zigbee-herdsman-converters/lib/tuya");
-const utils = require("zigbee-herdsman-converters/lib/utils");
-const globalStore = require("zigbee-herdsman-converters/lib/store");
-const e = exposes.presets;
-const ea = exposes.access;
+import fz from "zigbee-herdsman-converters/converters/fromZigbee";
+import tz from "zigbee-herdsman-converters/converters/toZigbee";
+import { presets, access, binary } from "zigbee-herdsman-converters/lib/exposes";
+import { fz as _fz, tz as _tz, fingerprint as _fingerprint, onEventSetTime, configureMagicPacket, exposes as _exposes, valueConverter } from "zigbee-herdsman-converters/lib/tuya";
+import utils from "zigbee-herdsman-converters/lib/utils";
+import { getValue, putValue } from "zigbee-herdsman-converters/lib/store";
+const e = presets;
+const ea = access;
 
 // The PJ1203A is sending quick sequence of messages containing a single datapoint.
 // A sequence occurs every `update_frequency` seconds (10s by default)
@@ -68,7 +68,7 @@ const ea = exposes.access;
  * @param {{ device: import("zigbee-herdsman/dist/controller/model/endpoint.js").Endpoint | import("zigbee-herdsman/dist/controller/model/group.js").Group | import("zigbee-herdsman/dist/controller/model/device.js").Device; }} meta
  */
 function pj1203aGetPrivateState(meta) {
-    let priv = globalStore.getValue(meta.device, "private_state");
+    let priv = getValue(meta.device, "private_state");
     if (priv === undefined) {
         priv = {
             sign_a: null,
@@ -90,22 +90,20 @@ function pj1203aGetPrivateState(meta) {
             pub_power_a: null,
             pub_power_b: null,
         };
-        globalStore.putValue(meta.device, "private_state", priv);
+        putValue(meta.device, "private_state", priv);
     }
     return priv;
 }
 
 const pj1203aOptions = {
     late_energy_flow: (/** @type {string} */ x) =>
-        exposes
-            .binary(`late_energy_flow_${x.toUpperCase()}`, ea.SET, true, false)
+        binary(`late_energy_flow_${x.toUpperCase()}`, ea.SET, true, false)
             .withDescription(
                 ` If true then delay channel ${x.toUpperCase()} publication until the next energy flow update. The default is false.`,
             ),
 
     signed_power: (/** @type {string} */ x) =>
-        exposes
-            .binary(`signed_power_${x.toUpperCase()}`, ea.SET, true, false)
+        binary(`signed_power_${x.toUpperCase()}`, ea.SET, true, false)
             .withDescription(
                 ` If true then power_${x} is signed otherwise the direction is provided by energy_flow_${x}. The default is false.`,
             ),
@@ -143,11 +141,11 @@ function pj1203aRecomputePowerAb(result, priv, options) {
     // Important: 'power_x' and 'energy_flow_x' must be published together
 
     if ("power_a" in result) {
-        priv.pub_power_a = result.power_a * (result.energy_flow_a == "producing" ? -1 : 1);
+        priv.pub_power_a = result.power_a * (result.energy_flow_a === "producing" ? -1 : 1);
         modified = true;
     }
     if ("power_b" in result) {
-        priv.pub_power_b = result.power_b * (result.energy_flow_b == "producing" ? -1 : 1);
+        priv.pub_power_b = result.power_b * (result.energy_flow_b === "producing" ? -1 : 1);
         modified = true;
     }
 
@@ -184,11 +182,11 @@ function pj1203aFlushAll(result, x, priv, options) {
             result[`energy_flow_${x}`] = "sign";
         } else {
             result[`power_${x}`] = power;
-            result["energy_flow_" + x] = sign > 0 ? "consuming" : "producing";
+            result[`energy_flow_${x}`] = sign > 0 ? "consuming" : "producing";
         }
-        result["timestamp_" + x] = priv["timestamp_" + x];
-        result["current_" + x] = current;
-        result["power_factor_" + x] = power_factor;
+        result[`timestamp_${x}`] = priv[`timestamp_${x}`];
+        result[`current_${x}`] = current;
+        result[`power_factor_${x}`] = power_factor;
         pj1203aRecomputePowerAb(result, priv, options);
         return true;
     }
@@ -210,11 +208,11 @@ function pj1203aFlushAll(result, x, priv, options) {
  * @param {any} options
  */
 function pj1203aFlushZero(result, x, priv, options) {
-    priv["sign_" + x] = +1;
-    priv["power_" + x] = 0;
-    priv["timestamp_" + x] = new Date().toISOString();
-    priv["current_" + x] = 0;
-    priv["power_factor_" + x] = 100;
+    priv[`sign_${x}`] = +1;
+    priv[`power_${x}`] = 0;
+    priv[`timestamp_${x}`] = new Date().toISOString();
+    priv[`current_${x}`] = 0;
+    priv[`power_factor_${x}`] = 100;
     pj1203aFlushAll(result, x, priv, options);
 }
 
@@ -224,7 +222,7 @@ const pj1203aValueConverters = {
             from: (/** @type {number} */ v, /** @type {any} */ meta, /** @type {any} */ options) => {
                 const priv = pj1203aGetPrivateState(meta);
                 const result = {};
-                priv["sign_" + x] = v == 1 ? -1 : +1;
+                priv[`sign_${x}`] = v === 1 ? -1 : +1;
                 const late_energy_flow = pj1203aGetLateEnergyFlow(options, x);
                 if (late_energy_flow) {
                     pj1203aFlushAll(result, x, priv, options);
@@ -241,10 +239,10 @@ const pj1203aValueConverters = {
                 const result = {};
                 const power_x = v / 10.0;
 
-                priv["power_" + x] = power_x;
-                priv["timestamp_" + x] = new Date().toISOString();
+                priv[`power_${x}`] = power_x;
+                priv[`timestamp_${x}`] = new Date().toISOString();
 
-                if (v == 0) {
+                if (v === 0) {
                     pj1203aFlushZero(result, x, priv, options);
                     return result;
                 }
@@ -261,9 +259,9 @@ const pj1203aValueConverters = {
                 const result = {};
                 const current_x = v / 1000.0;
 
-                priv["current_" + x] = current_x;
+                priv[`current_${x}`] = current_x;
 
-                if (v == 0) {
+                if (v === 0) {
                     pj1203aFlushZero(result, x, priv, options);
                     return result;
                 }
@@ -278,7 +276,7 @@ const pj1203aValueConverters = {
             from: (/** @type {any} */ v, /** @type {any} */ meta, /** @type {any} */ options) => {
                 const priv = pj1203aGetPrivateState(meta);
                 const result = {};
-                priv["power_factor_" + x] = v;
+                priv[`power_factor_${x}`] = v;
 
                 const late_energy_flow = pj1203aGetLateEnergyFlow(options, x);
                 if (!late_energy_flow) {
@@ -325,7 +323,7 @@ const pj1203aIgnoreTuyaSetTime = {
 // or reordered messages.
 //
 const pj1203aFzDatapoints = {
-    ...tuya.fz.datapoints,
+    ..._fz.datapoints,
 
     convert: (/** @type {import("zigbee-herdsman-converters").Definition} */ model, /** @type {import("zigbee-herdsman-converters/lib/types").Fz.Message} */ msg, /** @type {import("zigbee-herdsman-converters/lib/types").Publish} */ publish, /** @type {import("zigbee-herdsman-converters/lib/types").KeyValue} */ options, /** @type {import("zigbee-herdsman-converters/lib/types").Fz.Meta} */ meta) => {
         const result = {};
@@ -338,7 +336,7 @@ const pj1203aFzDatapoints = {
 
         // Detect missing or re-ordered messages but allow duplicate messages (should we?).
         const expected_seq = (priv.last_seq + priv.seq_inc) & 0xffff;
-        if (msg.data.seq != expected_seq && msg.data.seq != priv.last_seq) {
+        if (msg.data.seq !== expected_seq && msg.data.seq !== priv.last_seq) {
             meta.logger.debug(`[PJ1203A] Missing or re-ordered message detected: Got seq=${msg.data.seq}, expected ${priv.next_seq}`);
             // Clear all pending attributes since we cannot insure that they match
             priv.sign_a = null;
@@ -354,7 +352,7 @@ const pj1203aFzDatapoints = {
         priv.last_seq = msg.data.seq;
 
         // And finally, process the dp with tuya.fz.datapoints
-        Object.assign(result, tuya.fz.datapoints.convert(model, msg, publish, options, meta));
+        Object.assign(result, _fz.datapoints.convert(model, msg, publish, options, meta));
 
         // REMINDER: MUST BE REMOVED IN FINAL RELEASE
         // meta.logger.debug(`[PJ1203A] priv   = ${JSON.stringify(priv)}`);
@@ -365,7 +363,7 @@ const pj1203aFzDatapoints = {
 };
 
 const pj1203aTzDatapoints = {
-    ...tuya.tz.datapoints,
+    ..._tz.datapoints,
     key: [
         "update_frequency",
         "calibration_energy_a",
@@ -382,14 +380,14 @@ const pj1203aTzDatapoints = {
 };
 
 const definition = {
-    fingerprint: tuya.fingerprint("TS0601", ["_TZE204_81yrt3lo"]),
+    fingerprint: _fingerprint("TS0601", ["_TZE204_81yrt3lo"]),
     model: "PJ-1203A",
     vendor: "TuYa",
     description: "Bidirectional energy meter with 80A current clamp (CUSTOMIZED)",
     fromZigbee: [pj1203aFzDatapoints, pj1203aIgnoreTuyaSetTime],
     toZigbee: [pj1203aTzDatapoints],
-    onEvent: tuya.onEventSetTime,
-    configure: tuya.configureMagicPacket,
+    onEvent: onEventSetTime,
+    configure: configureMagicPacket,
     options: [
         pj1203aOptions.late_energy_flow("a"),
         pj1203aOptions.late_energy_flow("b"),
@@ -398,19 +396,19 @@ const definition = {
     ],
     exposes: [
         // Note: A and B are are not really phases (as in 3-phases). They are independant channels.
-        tuya.exposes.powerWithPhase("a"),
-        tuya.exposes.powerWithPhase("b"),
-        tuya.exposes.powerWithPhase("ab"),
-        tuya.exposes.currentWithPhase("a"),
-        tuya.exposes.currentWithPhase("b"),
-        tuya.exposes.powerFactorWithPhase("a"),
-        tuya.exposes.powerFactorWithPhase("b"),
-        tuya.exposes.energyFlowWithPhase("a"),
-        tuya.exposes.energyFlowWithPhase("b"),
-        tuya.exposes.energyWithPhase("a"),
-        tuya.exposes.energyWithPhase("b"),
-        tuya.exposes.energyProducedWithPhase("a"),
-        tuya.exposes.energyProducedWithPhase("b"),
+        _exposes.powerWithPhase("a"),
+        _exposes.powerWithPhase("b"),
+        _exposes.powerWithPhase("ab"),
+        _exposes.currentWithPhase("a"),
+        _exposes.currentWithPhase("b"),
+        _exposes.powerFactorWithPhase("a"),
+        _exposes.powerFactorWithPhase("b"),
+        _exposes.energyFlowWithPhase("a"),
+        _exposes.energyFlowWithPhase("b"),
+        _exposes.energyWithPhase("a"),
+        _exposes.energyWithPhase("b"),
+        _exposes.energyProducedWithPhase("a"),
+        _exposes.energyProducedWithPhase("b"),
         e.ac_frequency(),
         e.voltage(),
         // Timestamp a and b are basically equivalent to last_seen
@@ -461,8 +459,8 @@ const definition = {
     ],
     meta: {
         tuyaDatapoints: [
-            [111, "ac_frequency", tuya.valueConverter.divideBy100],
-            [112, "voltage", tuya.valueConverter.divideBy10],
+            [111, "ac_frequency", valueConverter.divideBy100],
+            [112, "voltage", valueConverter.divideBy10],
             [101, null, pj1203aValueConverters.power("a")], // power_a
             [105, null, pj1203aValueConverters.power("b")], // power_b
             [113, null, pj1203aValueConverters.current("a")], // current_a
@@ -472,11 +470,11 @@ const definition = {
             [102, null, pj1203aValueConverters.energy_flow("a")], // energy_flow_a or the sign of power_a
             [104, null, pj1203aValueConverters.energy_flow("b")], // energy_flow_b or the sign of power_b
             [115, null, pj1203aValueConverters.power_ab()],
-            [106, "energy_a", tuya.valueConverter.divideBy100],
-            [108, "energy_b", tuya.valueConverter.divideBy100],
-            [107, "energy_produced_a", tuya.valueConverter.divideBy100],
-            [109, "energy_produced_b", tuya.valueConverter.divideBy100],
-            [129, "update_frequency", tuya.valueConverter.raw],
+            [106, "energy_a", valueConverter.divideBy100],
+            [108, "energy_b", valueConverter.divideBy100],
+            [107, "energy_produced_a", valueConverter.divideBy100],
+            [109, "energy_produced_b", valueConverter.divideBy100],
+            [129, "update_frequency", valueConverter.raw],
             //[116, 'calibration_voltage', tuya.valueConverter.divideBy1000],
             //[117, 'calibration_current_a', tuya.valueConverter.divideBy1000],
             //[118, 'calibration_power_a', tuya.valueConverter.divideBy1000],
@@ -491,4 +489,4 @@ const definition = {
     },
 };
 
-module.exports = definition;
+export default definition;
